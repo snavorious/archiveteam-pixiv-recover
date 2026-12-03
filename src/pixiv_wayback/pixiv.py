@@ -40,6 +40,11 @@ PXIMG_ORIGINAL_RE = re.compile(
     re.IGNORECASE,
 )
 
+PXIMG_UGOIRA_ORIGINAL_RE = re.compile(
+    r"^https?://i\.pximg\.net/img-original/img/(\d{4}/\d{2}/\d{2}/\d{2}/\d{2}/\d{2})/(\d+)_ugoira(\d+)(\.[a-z0-9]+)$",
+    re.IGNORECASE,
+)
+
 PXIMG_MASTER_RE = re.compile(
     r"https?://i\.pximg\.net/(?:c/[^/]+/)?(?:img-master|custom-thumb)/img/(\d{4}/\d{2}/\d{2}/\d{2}/\d{2}/\d{2})/(\d+)_p(\d+)_(?:master|square|custom)1200\.jpg",
     re.IGNORECASE,
@@ -239,6 +244,23 @@ def populate_metadata_from_illust_body(
                 meta.pages.extend(
                     synthesize_pages_from_p0(p0_urls["original"], meta.page_count)[1:]
                 )
+            # For ugoira (illustType == 2), derive img-zip-ugoira URLs from _ugoira0 URL
+            if p0_urls.get("original"):
+                orig_zip, sample_zip = derive_ugoira_zip_urls(p0_urls["original"])
+                if orig_zip and not meta.ugoira_original_src:
+                    meta.ugoira_original_src = orig_zip
+                if sample_zip and not meta.ugoira_src:
+                    meta.ugoira_src = sample_zip
+
+
+def derive_ugoira_zip_urls(ugoira0_url: str) -> Tuple[Optional[str], Optional[str]]:
+    """Derive (original_1920x1080_zip, sample_600x600_zip) from an _ugoira0 URL."""
+    m = PXIMG_UGOIRA_ORIGINAL_RE.match(ugoira0_url)
+    if not m:
+        return None, None
+    ts_path, illust_id, _frame, _ext = m.groups()
+    base = f"https://i.pximg.net/img-zip-ugoira/img/{ts_path}/{illust_id}"
+    return f"{base}_ugoira1920x1080.zip", f"{base}_ugoira600x600.zip"
 
 
 def populate_pages_from_ajax_pages(

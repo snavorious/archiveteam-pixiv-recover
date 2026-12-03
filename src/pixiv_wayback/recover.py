@@ -144,6 +144,18 @@ class PixivWaybackRecoverer:
     def __init__(self, client: Optional[WaybackClient] = None) -> None:
         self.client = client or WaybackClient()
 
+    def _cdx_search_usable(self, url: str, *, limit: int = 15) -> List[CdxRecord]:
+        """Query exact CDX for HTTP 200 captures first, falling back to unfiltered for revisits."""
+        records = self.client.cdx_search(
+            url,
+            match_type="exact",
+            limit=limit,
+            filters=["statuscode:200"],
+        )
+        if records:
+            return records
+        return self.client.cdx_search(url, match_type="exact", limit=limit)
+
     def _record_source(
         self, meta: ArtworkMetadata, kind: str, record: CdxRecord, resp: WaybackResponse
     ) -> None:
@@ -178,7 +190,7 @@ class PixivWaybackRecoverer:
             f"pixiv.net/ajax/illust/{illust_id}/pages?lang=ja",
             f"pixiv.net/ajax/illust/{illust_id}/pages",
         ):
-            pages_records = self.client.cdx_search(pages_url, match_type="exact", limit=10)
+            pages_records = self._cdx_search_usable(pages_url, limit=10)
             found_pages = False
             for rec in _rank_cdx_records(pages_records):
                 resp = self.client.fetch_capture(rec.timestamp, rec.original)
@@ -196,10 +208,10 @@ class PixivWaybackRecoverer:
                 break
 
         # 2. Try archived HTML pages (/en/artworks/{id}, /artworks/{id}) for rich metadata
-        #    (and p0 URLs if /pages wasn't archived)
+        #    (and p0 URLs if /pages wasn't archived, e.g. R-18 works)
         if fetch_html_metadata or not meta.pages:
             for path in (f"pixiv.net/en/artworks/{illust_id}", f"pixiv.net/artworks/{illust_id}"):
-                html_records = self.client.cdx_search(path, match_type="exact", limit=15)
+                html_records = self._cdx_search_usable(path, limit=15)
                 found_html = False
                 for rec in _rank_cdx_records(html_records):
                     resp = self.client.fetch_capture(rec.timestamp, rec.original)
@@ -224,9 +236,7 @@ class PixivWaybackRecoverer:
 
         # 3. Try archived /ajax/illust/{id} (exact) if still missing metadata or pages
         if not meta.pages or meta.title is None:
-            ajax_records = self.client.cdx_search(
-                f"pixiv.net/ajax/illust/{illust_id}", match_type="exact", limit=10
-            )
+            ajax_records = self._cdx_search_usable(f"pixiv.net/ajax/illust/{illust_id}", limit=10)
             for rec in _rank_cdx_records(ajax_records):
                 resp = self.client.fetch_capture(rec.timestamp, rec.original)
                 if resp.status != 200 or not resp.body:
@@ -246,9 +256,8 @@ class PixivWaybackRecoverer:
 
         # 4. Legacy pre-2020 member_illust.php fallback if still no pages
         if not meta.pages:
-            legacy_records = self.client.cdx_search(
+            legacy_records = self._cdx_search_usable(
                 f"pixiv.net/member_illust.php?mode=medium&illust_id={illust_id}",
-                match_type="exact",
                 limit=10,
             )
             for rec in _rank_cdx_records(legacy_records):
@@ -274,7 +283,7 @@ class PixivWaybackRecoverer:
                 f"pixiv.net/ajax/illust/{illust_id}/ugoira_meta?lang=ja",
                 f"pixiv.net/ajax/illust/{illust_id}/ugoira_meta",
             ):
-                ugoira_records = self.client.cdx_search(ugoira_url, match_type="exact", limit=10)
+                ugoira_records = self._cdx_search_usable(ugoira_url, limit=10)
                 found_ugoira = False
                 for rec in _rank_cdx_records(ugoira_records):
                     resp = self.client.fetch_capture(rec.timestamp, rec.original)
@@ -379,7 +388,7 @@ class PixivWaybackRecoverer:
         last_variant, last_url = candidates[0]
 
         for variant, url in candidates:
-            records = self.client.cdx_search(url, match_type="exact", limit=20)
+            records = self._cdx_search_usable(url, limit=20)
             ranked = _rank_cdx_records(records, prefer_image=True)
             if not ranked:
                 continue
@@ -477,7 +486,7 @@ class PixivWaybackRecoverer:
                     f"pixiv.net/ajax/illusts/comments/roots"
                     f"?illust_id={illust_id}&offset={offset}&limit={limit}&lang={lang}"
                 )
-                records = self.client.cdx_search(url, match_type="exact", limit=5)
+                records = self._cdx_search_usable(url, limit=5)
                 ranked = _rank_cdx_records(records)
                 if not ranked:
                     break
@@ -612,6 +621,14 @@ class PixivWaybackRecoverer:
                     check_live=check_live,
                 )
                 result.assets.append(asset)
+
+        if meta.illust_type == 2 and not result.found_any:
+            result.warnings.append(
+                "This artwork is an ugoira (illustType=2). ArchiveTeam's pixiv-2-grab "
+                "aborted ugoira image items because their URLs use '_ugoira0' rather than '_p0', "
+                "so archiveteam_pixiv usually only has the HTML metadata page unless another "
+                "Wayback crawl captured the zip/frames."
+            )
 
         if save_comments and target_dir is not None:
             comments = self.fetch_archived_comments(illust_id)

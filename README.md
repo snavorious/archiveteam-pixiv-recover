@@ -96,16 +96,26 @@ archiveteam-pixiv-recover 85849455 --upload-time 2020/11/23/09/00/01 --pages 1
 | `--pages N` | Page count hint when using `--upload-time` (default: `1`) |
 | `--flat` | Save files directly in `--output` instead of `<output>/<id>/` |
 | `--overwrite` | Overwrite existing files |
-| `--delay SEC` | Polite delay between Wayback requests (default: `0.5`) |
+| `--delay SEC` | Polite delay between Wayback requests (default: `1.0`) |
 | `--timeout SEC` | Per-request timeout (default: `30`) |
 | `--retries N` | Retry attempts on 429/5xx/network errors (default: `3`) |
 | `--json` | Emit JSON output |
 
+## Artwork Type Support
+
+| Pixiv Type | Tool Support | `archiveteam_pixiv` Coverage |
+| --- | --- | --- |
+| **Illustrations** (`illustType=0`, single & multi-page, JPG/PNG/GIF) | Full | Captured (metadata, `/pages`, and `img-original` for `p0..pN`) |
+| **Manga** (`illustType=1`, single & multi-page) | Full | Captured (same `/artworks/` + `/pages` + `img-original` pipeline) |
+| **R-18 / R-18G** (`xRestrict=1,2`) | Full | Often captured! Although `/ajax/illust/<id>/pages` returned 404 when logged out, Pixiv's late-2022 HTML `preload-data` still exposed `urls.original` + `pageCount`, so `pixiv-2-grab` queued and saved `p0..pN` |
+| **Ugoira** (`illustType=2`, animations) | Partial (checks `ugoira_meta`, `_ugoira1920x1080.zip`, `_ugoira600x600.zip`, and `_ugoira0`) | **Metadata only** in `archiveteam_pixiv`: `pixiv-2-grab` matched `_p0` and aborted `_ugoira0` items. Animation zips/frames can only be recovered if another Wayback crawl archived them |
+| **Novels** (`/novel/show.php?id=...`) | Not supported | Not crawled by `pixiv-2-grab` |
+
 ## Limitations
 
-- Only artworks that were public when Archive Team (or another Wayback crawler) captured them can be recovered; works deleted *before* the late-2022 crawl or uploaded *after* `archiveteam_pixiv` ended (September 2023) generally will not be in `archiveteam_pixiv`.
-- Login-gated (e.g. R-18) works were generally not captured by unauthenticated crawls unless metadata/images were archived elsewhere.
-- The Wayback Machine enforces rate limits; keep `--delay` reasonable for large batches.
+- Only artworks that were online when Archive Team (or another Wayback crawler) captured them can be recovered; works deleted *before* the late-2022 crawl or uploaded *after* `archiveteam_pixiv` ended (September 2023) generally will not be in `archiveteam_pixiv`.
+- Multi-page artworks where `/pages` wasn't archived (such as R-18 works) synthesize `p1..pN` from the `p0` URL and probe `.jpg`/`.png`/`.gif`/`.webp` on CDX.
+- The Wayback Machine enforces strict rate limits (HTTP 429); keep `--delay` at `1.0`s or higher for multi-page or batch runs.
 
 ## Running Tests
 

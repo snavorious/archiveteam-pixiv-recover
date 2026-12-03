@@ -100,8 +100,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--delay",
         type=float,
-        default=0.5,
-        help="Minimum delay in seconds between Wayback requests (default: 0.5).",
+        default=1.0,
+        help="Minimum delay in seconds between Wayback requests (default: 1.0).",
     )
     parser.add_argument(
         "--timeout",

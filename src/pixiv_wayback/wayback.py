@@ -109,7 +109,7 @@ class WaybackClient:
     def __init__(
         self,
         *,
-        delay: float = 0.5,
+        delay: float = 1.0,
         timeout: float = 30.0,
         retries: int = 3,
         backoff: float = 2.0,
@@ -169,6 +169,8 @@ class WaybackClient:
                 raw_headers = {k.lower(): v for k, v in e.headers.items()} if e.headers else {}
                 if e.code in RETRYABLE_HTTP_CODES and attempt < self.retries:
                     sleep_for = self.backoff ** (attempt + 1)
+                    if e.code == 429:
+                        sleep_for = max(sleep_for, 5.0 * (attempt + 1))
                     retry_after = raw_headers.get("retry-after")
                     if retry_after and retry_after.isdigit():
                         sleep_for = max(sleep_for, float(retry_after))

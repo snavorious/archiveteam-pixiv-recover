@@ -10,6 +10,7 @@ from typing import Dict, List, Optional, Tuple
 
 from pixiv_wayback.pixiv import (
     build_pages_from_upload_timestamp,
+    derive_ugoira_zip_urls,
     extract_preload_data,
     extract_pximg_candidates_from_html,
     is_valid_binary_asset,
@@ -39,7 +40,11 @@ class FakeWaybackClient:
         self.live_map = live_map or {}
 
     def cdx_search(self, url: str, **kwargs) -> List[CdxRecord]:
-        return list(self.cdx_map.get(url, []))
+        rows = list(self.cdx_map.get(url, []))
+        filters = kwargs.get("filters") or []
+        if "statuscode:200" in filters:
+            rows = [r for r in rows if r.statuscode == "200"]
+        return rows
 
     def head_capture(self, timestamp: str, original_url: str) -> WaybackResponse:
         resp = self.replay_map.get((timestamp, original_url))
@@ -278,6 +283,118 @@ class TestRecoveryFlow(unittest.TestCase):
             pages[1].candidate_originals[0],
             "https://i.pximg.net/img-original/img/2020/11/23/09/00/31/12345_p1.jpg",
         )
+
+    def test_derive_ugoira_zip_urls(self) -> None:
+        orig_zip, sample_zip = derive_ugoira_zip_urls(
+            "https://i.pximg.net/img-original/img/2021/11/23/16/50/32/94322241_ugoira0.jpg"
+        )
+        self.assertEqual(
+            orig_zip,
+            "https://i.pximg.net/img-zip-ugoira/img/2021/11/23/16/50/32/94322241_ugoira1920x1080.zip",
+        )
+        self.assertEqual(
+            sample_zip,
+            "https://i.pximg.net/img-zip-ugoira/img/2021/11/23/16/50/32/94322241_ugoira600x600.zip",
+        )
+
+    def test_r18_multipage_from_preload_data_without_pages_json(self) -> None:
+        html_url = "https://www.pixiv.net/en/artworks/85849467"
+        p0_url = "https://i.pximg.net/img-original/img/2020/11/23/09/00/53/85849467_p0.jpg"
+        p1_url = "https://i.pximg.net/img-original/img/2020/11/23/09/00/53/85849467_p1.jpg"
+        preload = {
+            "illust": {
+                "85849467": {
+                    "id": "85849467",
+                    "title": "R-18 Multi",
+                    "userId": "20375188",
+                    "userName": "Artist",
+                    "xRestrict": 1,
+                    "pageCount": 2,
+                    "illustType": 0,
+                    "urls": {"original": p0_url},
+                }
+            }
+        }
+        html_doc = f"<meta name=\"preload-data\" id=\"meta-preload-data\" content='{json.dumps(preload)}'>"
+        cdx_map = {
+            "pixiv.net/en/artworks/85849467": [
+                CdxRecord("k", "20201123000100", html_url, "text/html", "302", "D0", 200),
+                CdxRecord("k", "20221210201010", html_url, "text/html", "200", "D1", 10000),
+            ],
+            p0_url: [CdxRecord("k", "20221216012411", p0_url, "image/jpeg", "200", "D2", len(FAKE_JPEG))],
+            p1_url: [CdxRecord("k", "20221216012414", p1_url, "image/jpeg", "200", "D3", len(FAKE_JPEG))],
+        }
+        replay_map = {
+            ("20221210201010", html_url): WaybackResponse(
+                status=200,
+                url=html_url,
+                headers={"x-archive-src": "archiveteam_pixiv_20221210201827_c40a10ea/x.warc.zst"},
+                body=html_doc.encode("utf-8"),
+            ),
+            ("20221216012411", p0_url): WaybackResponse(
+                status=200,
+                url=p0_url,
+                headers={"content-type": "image/jpeg", "x-archive-src": "archiveteam_pixiv_20221216012641_ff11180e/x.warc.zst"},
+                body=FAKE_JPEG,
+            ),
+            ("20221216012414", p1_url): WaybackResponse(
+                status=200,
+                url=p1_url,
+                headers={"content-type": "image/jpeg", "x-archive-src": "archiveteam_pixiv_20221216012641_ff11180e/x.warc.zst"},
+                body=FAKE_JPEG,
+            ),
+        }
+        client = FakeWaybackClient(cdx_map, replay_map)
+        recoverer = PixivWaybackRecoverer(client)  # type: ignore[arg-type]
+        res = recoverer.recover("85849467", download=False, allow_live_metadata=False)
+        self.assertTrue(res.found_all_originals)
+        self.assertEqual(len(res.assets), 2)
+        self.assertTrue(all(a.is_archiveteam_pixiv for a in res.assets))
+
+    def test_ugoira_zip_derived_from_preload_data(self) -> None:
+        html_url = "https://www.pixiv.net/en/artworks/94322241"
+        u0_url = "https://i.pximg.net/img-original/img/2021/11/23/16/50/32/94322241_ugoira0.jpg"
+        zip_url = "https://i.pximg.net/img-zip-ugoira/img/2021/11/23/16/50/32/94322241_ugoira1920x1080.zip"
+        preload = {
+            "illust": {
+                "94322241": {
+                    "id": "94322241",
+                    "title": "Ugoira Test",
+                    "pageCount": 1,
+                    "illustType": 2,
+                    "urls": {"original": u0_url},
+                }
+            }
+        }
+        html_doc = f"<meta name=\"preload-data\" id=\"meta-preload-data\" content='{json.dumps(preload)}'>"
+        cdx_map = {
+            "pixiv.net/en/artworks/94322241": [
+                CdxRecord("k", "20221210182251", html_url, "text/html", "200", "D1", 10000)
+            ],
+            zip_url: [
+                CdxRecord("k", "20221211000000", zip_url, "application/zip", "200", "D2", len(FAKE_ZIP))
+            ],
+        }
+        replay_map = {
+            ("20221210182251", html_url): WaybackResponse(
+                status=200, url=html_url, body=html_doc.encode("utf-8")
+            ),
+            ("20221211000000", zip_url): WaybackResponse(
+                status=200,
+                url=zip_url,
+                headers={"content-type": "application/zip", "x-archive-src": "spn2-20221211/x.warc.gz"},
+                body=FAKE_ZIP,
+            ),
+        }
+        client = FakeWaybackClient(cdx_map, replay_map)
+        recoverer = PixivWaybackRecoverer(client)  # type: ignore[arg-type]
+        with tempfile.TemporaryDirectory() as tmp:
+            res = recoverer.recover("94322241", out_dir=Path(tmp), download=True, allow_live_metadata=False)
+            zips = [a for a in res.assets if a.kind == "ugoira_zip"]
+            self.assertEqual(len(zips), 1)
+            self.assertTrue(zips[0].found)
+            assert zips[0].saved_path is not None
+            self.assertEqual(Path(zips[0].saved_path).read_bytes(), FAKE_ZIP)
 
 
 if __name__ == "__main__":
