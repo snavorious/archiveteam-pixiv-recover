@@ -15,7 +15,7 @@ CDX_API_URL = "https://web.archive.org/cdx/search/cdx"
 WAYBACK_BASE_URL = "https://web.archive.org/web"
 DEFAULT_USER_AGENT = (
     "archiveteam-pixiv-recover/0.1.0 "
-    "(+https://github.com/kanuvutiq/archiveteam-pixiv-recover)"
+    "(+https://github.com/snavorious/archiveteam-pixiv-recover)"
 )
 
 RETRYABLE_HTTP_CODES = {429, 500, 502, 503, 504}

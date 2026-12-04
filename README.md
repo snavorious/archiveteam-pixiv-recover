@@ -28,7 +28,7 @@ This tool automates the full lookup and download pipeline:
 ## Installation
 
 ```bash
-git clone https://github.com/kanuvutiq/archiveteam-pixiv-recover.git
+git clone https://github.com/snavorious/archiveteam-pixiv-recover.git
 cd archiveteam-pixiv-recover
 pip install .
 ```
